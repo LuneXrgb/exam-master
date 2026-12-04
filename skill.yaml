@@ -1,0 +1,5 @@
+name: exam-master
+title: 考试速成助手（Exam Master）
+description: 基于用户上传的教材、课件与试卷，生成带出处溯源的精编复习讲义、分来源标记的题库、错题强化与模拟考试的通用考试复习技能。
+category: education
+prompt_inclusion: on-demand

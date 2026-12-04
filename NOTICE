@@ -1,0 +1,27 @@
+exam-master（考试速成助手）致谢与版权声明
+========================================
+
+本 Skill 为独立重新设计与实现的作品。其教学机制、题库审计规则与数据
+契约的设计借鉴了以下两个 MIT 许可证开源项目，特此致谢并保留其版权声明：
+
+1. Exam Cram Coach (universal-examprep-skill)
+   Copyright (c) 2026 ZeKaiNie
+   https://github.com/ZeKaiNie/universal-examprep-skill
+   借鉴点：三级来源标记、例题驱动与起始公式推导、只改一个条件的变式规则、
+   机械判分与语义判分分工、错因标签、状态行、资料围栏（提示注入防线）思路、
+   题库与学习状态的 JSON 数据契约、只读体检（audit）清单。
+   License: MIT（全文见该仓库 LICENSE）
+
+2. Study Guide (study-guide)
+   Copyright (c) 2026 Ruoshi Zhang
+   https://github.com/rzhang569/study-guide
+   借鉴点：逐知识点出处硬规范、无剧透试卷结构校准、干扰项对应真实误解、
+   构建期题库审计（答案分布偏差、最长选项偏差、模考与练习近重复检测）、
+   首次作答计分口径、进度报告契约、PPTX 逐页未读标记。
+   License: MIT（全文见该仓库 LICENSE）
+
+本仓库未直接复制上述项目的源代码；脚本与模板均为重新实现。若未来复用其
+代码片段，必须按 MIT 要求在本文件及相应文件中保留原版权与许可声明。
+
+注意：使用本 Skill 生成的复习资料中若包含用户课程课件原文、官方题目，
+其版权属于原课程方，仅供个人学习使用，请勿公开发布。

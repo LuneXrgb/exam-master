@@ -1,0 +1,6 @@
+interface:
+  display_name: "考试速成助手"
+  short_description: "基于你的教材和试卷，生成带出处的精编讲义、题库与模拟卷"
+  default_prompt: "帮我整理这门课的期末复习资料"
+policy:
+  allow_implicit_invocation: true
