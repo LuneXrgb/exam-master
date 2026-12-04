@@ -218,5 +218,117 @@ class TestSkillStructure(unittest.TestCase):
             self.assertIn("不编造考频", f.read())
 
 
+def _load_validator_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "validate_questions", os.path.join(SCRIPTS, "validate_questions.py")
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _write_bank(questions):
+    f = tempfile.NamedTemporaryFile(
+        "w", suffix=".json", delete=False, encoding="utf-8"
+    )
+    json.dump({"course": "t", "version": 1, "questions": questions}, f, ensure_ascii=False)
+    f.close()
+    return f.name
+
+
+def _choice_q(qid, **kw):
+    q = {
+        "id": qid, "kp_id": "KP-6-03", "type": "single_choice",
+        "source_type": "ai", "source_ref": "依据：课件", "difficulty": 2,
+        "stem": f"题干 {qid} 的内容用于判题规则测试",
+        "options": [
+            {"key": "A", "text": "选项甲", "why": "对"},
+            {"key": "B", "text": "选项乙", "why": "错"},
+        ],
+        "answer": "A", "explanation": "解析。",
+    }
+    q.update(kw)
+    return q
+
+
+class TestUnifiedGrading(unittest.TestCase):
+    """统一判题口径（与复习页 gradeAnswer 同规则）。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.vq = _load_validator_module()
+
+    def test_multiple_choice_set_semantics(self):
+        q = {"type": "multiple_choice", "answer": ["A", "C"]}
+        self.assertTrue(self.vq.grade_answer(q, ["C", "A"]))   # 顺序无关
+        self.assertTrue(self.vq.grade_answer(q, ["A", "C"]))
+        self.assertFalse(self.vq.grade_answer(q, ["A"]))       # 少选不对
+        self.assertFalse(self.vq.grade_answer(q, ["A", "B", "C"]))  # 多选不对
+
+    def test_fill_blank_multiple_acceptable_answers(self):
+        q = {"type": "fill_blank", "answer": ["二叉树", "二叉链表"]}
+        self.assertTrue(self.vq.grade_answer(q, "二叉链表"))    # 命中任一即可
+        self.assertTrue(self.vq.grade_answer(q, " 二叉树 "))    # 去空白后命中
+        self.assertFalse(self.vq.grade_answer(q, "链表"))
+        q2 = {"type": "code_blank", "answer": ["pre = p", "pre=p"]}
+        self.assertTrue(self.vq.grade_answer(q2, "PRE=P"))     # 大小写/空白规范化
+        q3 = {"type": "fill_blank", "answer": "DEBFCA"}
+        self.assertTrue(self.vq.grade_answer(q3, "debfca"))
+
+    def test_original_without_answer_is_unscored(self):
+        q = {"type": "single_choice", "source_type": "original", "answer": None}
+        self.assertFalse(self.vq.has_reference_answer(q))
+        self.assertIsNone(self.vq.grade_answer(q, "A"))        # 不自动打分
+        q2 = {"type": "short_answer", "answer": "见解析"}
+        self.assertIsNone(self.vq.grade_answer(q2, "任意作答"))  # 主观题不自动打分
+
+    def test_original_without_answer_warns_not_errors(self):
+        q = _choice_q("Q-101", source_type="original",
+                      source_ref="2025年期末试卷，第3题")
+        del q["answer"]
+        del q["explanation"]  # 资料未提供答案时解析也可缺失
+        path = _write_bank([q])
+        try:
+            r = run_script("validate_questions.py", path)
+            self.assertEqual(r.returncode, 0, r.stdout)
+            self.assertIn("资料未提供答案", r.stdout)
+            self.assertIn("不计分) 1", r.stdout)
+        finally:
+            os.unlink(path)
+
+    def test_ai_question_without_answer_errors(self):
+        q = _choice_q("Q-102", source_type="ai")
+        del q["answer"]
+        path = _write_bank([q])
+        try:
+            r = run_script("validate_questions.py", path)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("缺少参考答案", r.stdout)
+        finally:
+            os.unlink(path)
+
+    def test_ai_supplemented_answer_must_be_marked(self):
+        q = _choice_q("Q-103", source_type="original",
+                      source_ref="2025年期末试卷，第5题",
+                      answer_source="ai_supplemented")
+        path = _write_bank([q])
+        try:
+            r = run_script("validate_questions.py", path)
+            self.assertEqual(r.returncode, 0, r.stdout)  # 有标记：只警告提示
+            self.assertIn("AI 补充", r.stdout)
+        finally:
+            os.unlink(path)
+        q2 = _choice_q("Q-104", answer_source="made_up")
+        path = _write_bank([q2])
+        try:
+            r = run_script("validate_questions.py", path)
+            self.assertEqual(r.returncode, 1, r.stdout)  # 非法标记值报错
+            self.assertIn("answer_source 不在枚举内", r.stdout)
+        finally:
+            os.unlink(path)
+
+
 if __name__ == "__main__":
     unittest.main()
