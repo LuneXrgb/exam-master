@@ -11,7 +11,7 @@ course-data.json 结构:
       "mock_minutes": 30,
       "knowledge_points": [
         {"id": "KP-6-03", "chapter": "第六章 树和二叉树", "name": "线索二叉树",
-         "priority": 3, "core": "一句话核心结论", "detail": "详细讲解（可含简单 HTML）",
+         "priority": 3, "core": "一句话核心结论", "detail": "详细讲解（纯文本，页面一律转义后渲染，不解析 HTML）",
          "source": "第六章-树.pptx，第23页"}
       ],
       "questions": [ ... 与 scripts/validate_questions.py 相同的题库格式 ... ]

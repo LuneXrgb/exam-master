@@ -7,10 +7,18 @@
 校验内容（ERROR 阻断交付，WARN 提示）:
   ERROR  题目 ID 重复/缺失、题型或来源类型不在枚举内、知识点未关联、
          选择题答案不合法、选项文本重复、原题缺出处、解析缺失、
-         主观题缺得分点、题干近重复（相似度 >= 0.92）、难度越界
+         主观题缺得分点、题干近重复（相似度 >= 0.92）、难度越界、
+         变式/AI 题缺参考答案、answer_source 取值非法
   WARN   题干相似度 0.80–0.92、单选答案字母分布偏差（题量>=10 时某字母 >40%）、
          最长选项即正确答案的题目占比 >30%、填空题缺可接受答案列表、
-         ID 不符合 Q-### 格式
+         ID 不符合 Q-### 格式、
+         原题未提供参考答案（标记为「资料未提供答案」，不自动打分、不计入正确率）、
+         原题答案为 AI 补充（answer_source=ai_supplemented，已标记来源）
+
+判题口径（与交互式复习页 assets/review-template.html 完全一致，见 grade_answer）:
+  多选按集合判分（顺序无关、全对才算对）；填空/代码填空的 answer 可为数组
+  （多个可接受答案，命中任一即对，比较前去全部空白并转小写）；
+  无参考答案的题目不自动打分、不计入正确率分母（grade_answer 返回 None）。
 
 退出码: 0 = 无 ERROR（--strict 时还需无 WARN）; 1 = 校验不通过; 2 = 文件无法解析。
 仅使用 Python 3 标准库。
@@ -59,6 +67,59 @@ def load_json(path):
         return json.load(f)
 
 
+ANSWER_SOURCES = {"provided", "ai_supplemented"}
+
+
+def has_reference_answer(question):
+    """题目是否带有可用于自动判分的参考答案。"""
+    a = question.get("answer")
+    if a is None:
+        return False
+    if isinstance(a, str):
+        return bool(a.strip())
+    if isinstance(a, list):
+        return len(a) > 0
+    return True
+
+
+def acceptable_answers(answer):
+    """把 answer 归一为可接受答案列表（填空题可为多个可接受答案）。"""
+    if isinstance(answer, list):
+        return list(answer)
+    return [answer]
+
+
+def normalize_answer_text(text):
+    """填空判分规范化：去全部空白、转小写（与复习页 JS 实现一致）。"""
+    return re.sub(r"\s+", "", str(text).strip().lower())
+
+
+def grade_answer(question, user_answer):
+    """统一判题（与 assets/review-template.html 的 gradeAnswer 同规则）。
+
+    返回 True/False 表示对错；返回 None 表示不自动打分：
+    题目无参考答案（「资料未提供答案」）或主观题（按得分点人工/自评）。
+    """
+    if not has_reference_answer(question):
+        return None
+    qtype = question.get("type")
+    ref = question.get("answer")
+    if qtype == "multiple_choice":
+        if not isinstance(ref, list):
+            return None
+        if isinstance(user_answer, (list, tuple, set)):
+            user_set = set(user_answer)
+        else:
+            user_set = {user_answer}
+        return user_set == set(ref)
+    if qtype in ("fill_blank", "code_blank"):
+        norm = normalize_answer_text(user_answer)
+        return any(normalize_answer_text(a) == norm for a in acceptable_answers(ref))
+    if qtype in ("single_choice", "true_false") or question.get("options"):
+        return str(user_answer) == str(ref)
+    return None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="校验 exam-master 题库 JSON")
     parser.add_argument("bank", help="题库 JSON 文件路径")
@@ -93,6 +154,7 @@ def main(argv=None):
     single_answers = []
     longest_is_answer = 0
     longest_checkable = 0
+    unscored = 0  # 无参考答案、不计入正确率的题目数
 
     for idx, q in enumerate(questions):
         qid = q.get("id") or f"<第{idx + 1}题,无ID>"
@@ -122,8 +184,30 @@ def main(argv=None):
         diff = q.get("difficulty")
         if diff is not None and (not isinstance(diff, int) or not 1 <= diff <= 5):
             errors.append(f"{where} difficulty 必须是 1–5 的整数，实际为 {diff!r}")
+        # ---- 参考答案与答案来源 ----
+        no_ref = not has_reference_answer(q)
+        if no_ref:
+            unscored += 1
+            if stype == "original":
+                warns.append(
+                    f"{where} 原题未提供参考答案（资料未提供答案）：不自动打分、不计入正确率"
+                )
+            elif qtype in CHOICE_TYPES or qtype in ("fill_blank", "code_blank"):
+                errors.append(f"{where} 变式/AI 题缺少参考答案 answer")
+        asrc = q.get("answer_source")
+        if asrc is not None and asrc not in ANSWER_SOURCES:
+            errors.append(
+                f"{where} answer_source 不在枚举内: {asrc!r}（应为 provided 或 ai_supplemented）"
+            )
+        elif asrc == "ai_supplemented":
+            warns.append(
+                f"{where} 答案为 AI 补充（answer_source=ai_supplemented），交付时须明示来源"
+            )
         if not str(q.get("explanation", "")).strip():
-            errors.append(f"{where} 缺少 explanation 解析")
+            if stype == "original" and no_ref:
+                warns.append(f"{where} 原题无参考答案且缺少 explanation（资料未提供答案）")
+            else:
+                errors.append(f"{where} 缺少 explanation 解析")
 
         # ---- 知识点关联 ----
         kp_id = q.get("kp_id")
@@ -143,7 +227,7 @@ def main(argv=None):
             texts = [normalize(o.get("text", "")) for o in options]
             if len(set(texts)) != len(texts):
                 errors.append(f"{where} 存在文本重复的选项")
-            if isinstance(answer, str) and answer not in keys:
+            if not no_ref and isinstance(answer, str) and answer not in keys:
                 errors.append(f"{where} 答案 {answer!r} 不在选项中 {keys}")
         if qtype in CHOICE_TYPES:
             if len(options) < 2:
@@ -158,7 +242,9 @@ def main(argv=None):
                 if not str(o.get("why", "")).strip():
                     warns.append(f"{where} 选项 {o.get('key')} 缺少 why（应点名对应误解）")
             if qtype == "single_choice":
-                if answer not in keys:
+                if no_ref:
+                    pass  # 原题无参考答案：已在上方警告，不判非法
+                elif answer not in keys:
                     errors.append(f"{where} 单选答案 {answer!r} 不在选项中 {keys}")
                 else:
                     single_answers.append(answer)
@@ -169,7 +255,9 @@ def main(argv=None):
                         if longest.get("key") == answer:
                             longest_is_answer += 1
             elif qtype == "multiple_choice":
-                if not isinstance(answer, list) or not answer:
+                if no_ref:
+                    pass
+                elif not isinstance(answer, list) or not answer:
                     errors.append(f"{where} 多选答案必须是非空数组")
                 elif not set(answer) <= set(keys):
                     errors.append(f"{where} 多选答案 {answer!r} 含非法选项 {keys}")
@@ -178,19 +266,17 @@ def main(argv=None):
             elif qtype == "true_false":
                 if len(options) != 2:
                     errors.append(f"{where} 判断题必须恰好 2 个选项（对/错）")
-                if answer not in keys:
+                if not no_ref and answer not in keys:
                     errors.append(f"{where} 判断题答案 {answer!r} 不在选项中 {keys}")
-        elif qtype == "fill_blank":
-            if answer is None or (isinstance(answer, str) and not answer.strip()) or (
-                isinstance(answer, list) and not answer
-            ):
-                errors.append(f"{where} 填空题缺少 answer")
+        elif qtype in ("fill_blank", "code_blank"):
+            if not no_ref:
+                for a in acceptable_answers(answer):
+                    if not isinstance(a, str) or not a.strip():
+                        errors.append(f"{where} 填空可接受答案必须是非空字符串: {a!r}")
         if qtype in SUBJECTIVE_TYPES and not options:
             pts = q.get("scoring_points")
             if not isinstance(pts, list) or not pts:
                 errors.append(f"{where} 主观题缺少 scoring_points 得分点")
-        if qtype == "code_blank" and answer is None:
-            errors.append(f"{where} 代码填空题缺少 answer")
 
         stems.append((qid, normalize(q.get("stem", ""))))
 
@@ -229,7 +315,7 @@ def main(argv=None):
         print(f"WARN:  {w}")
     print(
         f"共 {len(questions)} 题｜ERROR {len(errors)}｜WARN {len(warns)}｜"
-        f"单选题 {len(single_answers)}"
+        f"单选题 {len(single_answers)}｜无参考答案(不计分) {unscored}"
     )
     if errors or (args.strict and warns):
         print("结论: 不通过")

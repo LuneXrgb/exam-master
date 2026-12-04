@@ -36,6 +36,14 @@
 - 选择题 `answer` 为选项 key（多选为数组）；判断题 `options` 固定为 对/错 两项，`answer` 为 "对" 或 "错" 对应的 key；填空题 `answer` 为字符串或可接受答案数组，`options` 省略。
 - 主观题（term/short_answer/calculation/comprehensive/algorithm_design 等）必须给 `scoring_points`（得分点），阅卷与自评都按它执行。
 - ID 格式 `Q-<三位序号>`，全局唯一，一旦学生已作答，不得修改该题题意或答案；修题必须换新 ID。
+- **无答案原题**：原题若资料未提供参考答案，可省略 `answer`，该题标记为「资料未提供答案」——不自动打分、不计入正确率分母（校验器只警告不报错）；变式题/AI 自编题必须有答案。若原题答案由模型补出，必须加 `answer_source: "ai_supplemented"` 并在讲义/页面中明示来源；资料直接给出的答案标 `answer_source: "provided"`（可省略）。
+
+## 统一判题口径（校验器与复习页共用）
+
+- 多选题按**集合**判分：顺序无关，所选集合与答案集合完全一致才算对。
+- 填空/代码填空：`answer` 可为字符串或**可接受答案数组**，命中任一即对；比较前统一规范化（去全部空白、转小写）。
+- 无参考答案的题目与主观题不自动打分：前者不计入正确率分母，后者按 `scoring_points` 人工/自评。
+- 实现：`scripts/validate_questions.py` 的 `grade_answer()` 与 `assets/review-template.html` 的 `gradeAnswer()` 必须保持同规则，改一处同步另一处。
 
 ## 出题规则
 
