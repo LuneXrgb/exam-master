@@ -332,5 +332,27 @@ assert(finishing.submitted && scheduled.size === 0 &&
        "T4 正常超时仍会自动交卷一次并停止计时");
 w8.close();
 
+/* ================= 场景 T5：取消所有选项不计为答错 ================= */
+console.log("场景T5：模考多选全取消按未作答处理");
+const dom9 = makeWindow(null);
+const w9 = dom9.window, d9 = w9.document, HT9 = w9.__EM_TEST__;
+d9.getElementById("mockStart").click();
+optBtn(d9, "Q-003", "A").click();
+optBtn(d9, "Q-003", "C").click();
+optBtn(d9, "Q-003", "A").click();
+optBtn(d9, "Q-003", "C").click();
+optBtn(d9, "Q-002", "B").click();
+d9.getElementById("mockSubmit").click();
+const doneT5 = HT9.getState().mockAttempts[0];
+assert(d9.getElementById("mockReport").textContent.includes("Q-003：未作答"),
+       "T5 多选全部取消显示未作答");
+assert(doneT5.score.scored === 1 && doneT5.score.correct === 1,
+       "T5 空选项不计分，另一道作答仍正常得分");
+assert(!HT9.getState().mistakes.some(m => m.question_id === "Q-003"),
+       "T5 多选留空不进入错题本");
+assert(HT9.getState().mockHistory[0].answered === 1,
+       "T5 模考历史只统计实际作答的题");
+w9.close();
+
 console.log(failures === 0 ? "\n全部页面回归测试通过" : "\n失败 " + failures + " 项");
 process.exit(failures === 0 ? 0 : 1);

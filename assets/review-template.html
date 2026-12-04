@@ -423,22 +423,25 @@ function submitMock(){
     var el = $("fill-"+id) || $("subj-"+id);
     if(el) att.answers[id] = el.value;
   });
-  var scored = 0, correct = 0, lines = [];
+  var answered = 0, scored = 0, correct = 0, lines = [];
   att.questionIds.forEach(function(id){
     var q = byId(id); if(!q) return;
-    if(!(id in att.answers) || att.answers[id] == null || att.answers[id] === ""){
+    var ans = att.answers[id];
+    if(ans == null || (typeof ans === "string" && ans.trim() === "") ||
+       (Array.isArray(ans) && ans.length === 0)){
       lines.push("<div>"+esc(id)+"：未作答</div>"); return;
     }
-    var g = gradeAnswer(q, att.answers[id]); // 只统计本场题目
+    answered++;
+    var g = gradeAnswer(q, ans); // 只统计本场题目
     if(g === null){
       lines.push("<div>"+esc(id)+"：不计分（主观题或资料未提供答案，请对照解析自评）</div>"); return;
     }
-    scored++; if(g) correct++; else addMistake(q, att.answers[id]);
+    scored++; if(g) correct++; else addMistake(q, ans);
     lines.push("<div>"+esc(id)+"："+(g? "✅ 对" : "❌ 错，正确答案："+esc(answerText(q)))+"</div>");
   });
   att.submitted = true; att.submittedAt = new Date().toISOString();
   att.score = {scored: scored, correct: correct};
-  state.mockHistory.push({at: att.submittedAt, answered: Object.keys(att.answers).length, correct: correct, mockId: att.id});
+  state.mockHistory.push({at: att.submittedAt, answered: answered, correct: correct, mockId: att.id});
   save();
   $("mockReport").innerHTML = '<div class="q"><b>模拟考试成绩单（'+esc(att.id)+'）</b><br>本场共 '+att.questionIds.length
     + " 题，可计分 "+scored+" 题，答对 "+correct+" 题。错题已自动进入错题本；练习区的作答记录不受本场影响。</div>"
