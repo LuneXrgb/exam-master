@@ -380,15 +380,21 @@ function renderStats(){
 /* ---------- 模拟考试（与练习分离：每场单独存 mockAttempts，交卷后才评分） ---------- */
 var timerId = null;
 function startTimerUI(att){
+  stopTimerUI();
+  if(currentAttempt() !== att) return;
   $("timer").classList.remove("hidden"); $("mockSubmit").classList.remove("hidden");
   $("mockStart").disabled = true;
   function tick(){
+    // 旧回调即使已排队，也只能结算它绑定的那一场。
+    if(currentAttempt() !== att) return false;
     var left = Math.max(0, att.endsAt - Date.now());
+    if(left<=0){ submitMock(); return false; }
     var m = Math.floor(left/60000), s = Math.floor(left%60000/1000);
     $("timer").textContent = "⏱ 剩余 " + m + ":" + (s<10?"0":"") + s;
-    if(left<=0){ submitMock(); }
+    return true;
   }
-  tick(); timerId = setInterval(tick, 1000);
+  // 恢复已到期的模考时，首次 tick 已交卷，不能再注册定时器。
+  if(tick()) timerId = setInterval(tick, 1000);
 }
 function stopTimerUI(){
   if(timerId){ clearInterval(timerId); timerId = null; }
@@ -405,7 +411,7 @@ $("mockStart").addEventListener("click", function(){
     answers: {}, submitted: false, submittedAt: null, score: null
   };
   state.mockAttempts.push(att); save();
-  startTimerUI(att); renderAll(false);
+  renderAll(false); startTimerUI(att);
   window.scrollTo(0, $("practiceSection").offsetTop);
 });
 function submitMock(){
@@ -529,9 +535,9 @@ function importData(data){
   if(data.mockHistory) state.mockHistory = data.mockHistory;
   if(data.mockAttempts) state.mockAttempts = data.mockAttempts;
   normalizeState(); save(); renderAll(true);
-  stopTimerUI();
   var attNow = currentAttempt();
   if(attNow) startTimerUI(attNow); // 导入了进行中的模考：立即按剩余时间恢复倒计时与交卷按钮
+  else stopTimerUI();
   return {ok:true};
 }
 $("importFile").addEventListener("change", function(){

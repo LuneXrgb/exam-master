@@ -83,7 +83,7 @@ execFileSync("python3", [path.join(ROOT, "scripts", "build_review_html.py"), dat
              { stdio: "pipe" });
 const html = fs.readFileSync(htmlPath, "utf8");
 
-function makeWindow(seed) {
+function makeWindow(seed, installClock) {
   return new JSDOM(html, {
     url: "https://localhost/",
     runScripts: "dangerously",
@@ -91,6 +91,7 @@ function makeWindow(seed) {
     beforeParse(window) {
       window.alert = function () {};
       window.scrollTo = function () {};
+      if (installClock) installClock(window);
       if (seed) {
         for (const k of Object.keys(seed)) window.localStorage.setItem(k, seed[k]);
       }
@@ -286,6 +287,50 @@ assert(kpStat.attempts === 0 && kpStat.correct === 0,
 assert(kpStat.unscored === 1, "T3 导出统计把无答案题单独记为 unscored=1");
 assert(kpStat.status !== "weak", "T3 无答案题不会把知识点状态拖成 weak");
 w7.close();
+
+/* ================= 场景 T4：过期恢复与计时器归属 ================= */
+console.log("场景T4：过期恢复只结算旧场，旧回调不交新场");
+let now = Date.parse("2026-12-04T12:00:00Z");
+let nextTimer = 0;
+const scheduled = new Map();
+const dom8 = makeWindow(null, function (window) {
+  window.Date.now = () => now;
+  window.setInterval = cb => { scheduled.set(++nextTimer, cb); return nextTimer; };
+  window.clearInterval = id => scheduled.delete(id);
+});
+const w8 = dom8.window, d8 = w8.document, HT8 = w8.__EM_TEST__;
+const start8 = () => d8.getElementById("mockStart").click();
+const submit8 = () => d8.getElementById("mockSubmit").click();
+
+start8();
+const oldCallback = [...scheduled.values()][0];
+optBtn(d8, "Q-001", "A").click();
+const expired = JSON.parse(JSON.stringify(HT8.buildExportData()));
+now = expired.mockAttempts[0].endsAt + 1;
+const restored = tryImport(HT8, expired);
+const settled = HT8.getState().mockAttempts[0];
+assert(restored.ok && settled.submitted && settled.score.correct === 1,
+       "T4 导入已超时的模考会结算原有作答");
+assert(scheduled.size === 0 && HT8.getState().mockHistory.length === 1,
+       "T4 已超时的模考只结算一次且不再注册计时器");
+start8();
+const fresh = HT8.currentAttempt();
+if (oldCallback) oldCallback(); // 模拟取消前已排队的旧回调
+assert(fresh && HT8.currentAttempt() === fresh && !fresh.submitted &&
+       !d8.getElementById("mockSubmit").classList.contains("hidden"),
+       "T4 上一场排队的旧回调不能交新场或更改交卷控件");
+submit8();
+assert(scheduled.size === 0, "T4 手动交卷清除本场计时器");
+
+start8();
+const finishing = HT8.currentAttempt();
+now = finishing.endsAt + 1;
+const expiryCallback = [...scheduled.values()].at(-1);
+if (expiryCallback) expiryCallback();
+assert(finishing.submitted && scheduled.size === 0 &&
+       HT8.getState().mockHistory.length === 3,
+       "T4 正常超时仍会自动交卷一次并停止计时");
+w8.close();
 
 console.log(failures === 0 ? "\n全部页面回归测试通过" : "\n失败 " + failures + " 项");
 process.exit(failures === 0 ? 0 : 1);
