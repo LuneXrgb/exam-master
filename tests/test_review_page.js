@@ -9,6 +9,11 @@
  *  C. 导入先校验再保存：正常导出→导入可恢复；异课程文件被拒；mistakes 写成
  *     对象被拒；两次失败后模拟刷新（新窗口 + 同一 localStorage 快照），
  *     原进度仍在且页面正常渲染。
+ *  T1. 模考填空自动保存：输入后不点「保存答案」直接切换题目，答案不丢，
+ *     交卷按已填答案计分；练习区同模式问题（未判分输入被重渲染冲掉）一并覆盖。
+ *  T2a. 残缺 mockAttempts（缺字段/缺 answers）导入被整体拒绝，存储不变、不崩溃。
+ *  T2b. 导出进行中的模考→新窗口导入，倒计时与交卷按钮立即恢复，可继续作答交卷。
+ *  T3. 无参考答案题导出统计口径与网页一致：不计入 attempts/correct，单独记 unscored。
  *
  * 运行：
  *   node tests/test_review_page.js
@@ -184,6 +189,103 @@ assert(T2.getState().mockAttempts.length === 1 && T2.getState().mockAttempts[0].
 assert(dom2.window.document.querySelectorAll(".q").length >= 5, "C5 刷新后页面正常渲染");
 dom2.window.close();
 window.close();
+
+/* ================= 场景 T1：模考填空自动保存 ================= */
+console.log("场景T1：填空输入自动保存（模考 + 练习区同问题核查）");
+function tryImport(T, data) {
+  try { return T.importData(data); }
+  catch (e) { return { ok: false, error: "THREW: " + e.message }; }
+}
+const dom3 = makeWindow(null);
+const w3 = dom3.window, d3 = w3.document, HT1 = w3.__EM_TEST__;
+// 练习区核查：填空打了字但没点「判分」，点击其他题选项会触发整页重渲染，输入不应丢失
+const pFill = d3.getElementById("fill-Q-004");
+pFill.value = "二叉树";
+pFill.dispatchEvent(new w3.Event("input", { bubbles: true }));
+optBtn(d3, "Q-001", "A").click();
+assert(d3.getElementById("fill-Q-004").value === "二叉树",
+       "T1 练习区填空未判分时因其他题作答触发重渲染，输入不丢失");
+// 模考：填空输入即自动保存，不点「保存答案」直接切换题目
+d3.getElementById("mockStart").click();
+const mFill = d3.getElementById("fill-Q-004");
+mFill.value = "二叉链表";
+mFill.dispatchEvent(new w3.Event("input", { bubbles: true }));
+assert(HT1.currentAttempt().answers["Q-004"] === "二叉链表",
+       "T1 模考填空输入即自动保存到本场作答（无需点保存按钮）");
+optBtn(d3, "Q-002", "A").click(); // 直接去答下一题（触发重渲染），不点保存
+assert(d3.getElementById("fill-Q-004").value === "二叉链表",
+       "T1 模考填空切换到下一题后再切回，答案仍在输入框中");
+assert(HT1.currentAttempt().answers["Q-004"] === "二叉链表",
+       "T1 切换题目后本场作答中的填空答案未丢失");
+d3.getElementById("mockSubmit").click();
+const attT1 = HT1.getState().mockAttempts[HT1.getState().mockAttempts.length - 1];
+assert(attT1.score && attT1.score.scored === 2 && attT1.score.correct === 1,
+       "T1 交卷按已填答案计分（计分 2 题：填空对、Q-002 错），填空不算未作答");
+assert(d3.getElementById("mockReport").textContent.indexOf("Q-004：✅ 对") >= 0,
+       "T1 成绩单中填空题判为答对而非未作答");
+w3.close();
+
+/* ================= 场景 T2a：残缺 mockAttempts 导入被整体拒绝 ================= */
+console.log("场景T2a：残缺模考记录导入校验");
+const dom4 = makeWindow(null);
+const w4 = dom4.window, d4 = w4.document, HT2 = w4.__EM_TEST__;
+optBtn(d4, "Q-001", "A").click(); // 先做一点正常进度
+const beforeT2 = w4.localStorage.getItem(HT2.storageKey);
+const badMock1 = tryImport(HT2, { version: 1, course: "测试课程", mockAttempts: [{ id: "M-1" }] });
+assert(badMock1.ok === false && /mockAttempts/.test(badMock1.error),
+       "T2a 只含 id 的残缺模考记录被拒绝并指明 mockAttempts");
+const badMock2 = tryImport(HT2, { version: 1, course: "测试课程", mockAttempts: [
+  { id: "M-1", startedAt: "2026-12-04T10:00:00.000Z", endsAt: Date.now() + 600000,
+    questionIds: ["Q-001"], submitted: false, submittedAt: null, score: null } ] }); // 缺 answers
+assert(badMock2.ok === false && /mockAttempts/.test(badMock2.error),
+       "T2a 缺 answers 的模考记录被拒绝（不会先写入存储再让页面报错）");
+assert(w4.localStorage.getItem(HT2.storageKey) === beforeT2,
+       "T2a 两次拒绝后 localStorage 原进度未被写入污染");
+assert(HT2.getState().mockAttempts.length === 0 && d4.querySelectorAll(".q").length >= 5,
+       "T2a 拒绝后页面状态完好、题目正常渲染");
+w4.close();
+
+/* ================= 场景 T2b：导入进行中的模考恢复计时界面 ================= */
+console.log("场景T2b：导入未交卷模考后恢复倒计时与交卷");
+const dom5 = makeWindow(null);
+const w5 = dom5.window, d5 = w5.document, HT5 = w5.__EM_TEST__;
+d5.getElementById("mockStart").click();
+optBtn(d5, "Q-001", "A").click();
+const inProgress = HT5.buildExportData();
+assert(inProgress.mockAttempts.length === 1 && inProgress.mockAttempts[0].submitted === false,
+       "T2b 导出数据包含一场未交卷模考");
+w5.close();
+const dom6 = makeWindow(null);
+const w6 = dom6.window, d6 = w6.document, HT6 = w6.__EM_TEST__;
+const resT2b = tryImport(HT6, JSON.parse(JSON.stringify(inProgress)));
+assert(resT2b.ok === true, "T2b 进行中模考的进度可正常导入");
+const attT2b = HT6.currentAttempt();
+assert(!!attT2b && attT2b.answers["Q-001"] === "A", "T2b 导入后模考作答恢复（Q-001 已答 A）");
+assert(!d6.getElementById("timer").classList.contains("hidden") &&
+       /剩余/.test(d6.getElementById("timer").textContent),
+       "T2b 导入后倒计时立即恢复并显示剩余时间");
+assert(!d6.getElementById("mockSubmit").classList.contains("hidden"),
+       "T2b 导入后交卷按钮立即可见");
+optBtn(d6, "Q-002", "B").click(); // 继续作答
+d6.getElementById("mockSubmit").click();
+const doneT2b = HT6.getState().mockAttempts[HT6.getState().mockAttempts.length - 1];
+assert(doneT2b.submitted === true && doneT2b.score &&
+       doneT2b.score.scored === 2 && doneT2b.score.correct === 2,
+       "T2b 恢复后可继续作答并正常交卷（本场 2 题全对）");
+w6.close();
+
+/* ================= 场景 T3：无参考答案题导出统计口径 ================= */
+console.log("场景T3：无参考答案题的导出统计与网页口径一致");
+const dom7 = makeWindow(null);
+const w7 = dom7.window, d7 = w7.document, HT7 = w7.__EM_TEST__;
+optBtn(d7, "Q-005", "A").click(); // 无参考答案原题
+assert(HT7.getState().answers["Q-005"].correct === null, "T3 网页口径：无答案题作答后 correct=null");
+const kpStat = HT7.buildExportData().knowledge_points["KP-1-01"];
+assert(kpStat.attempts === 0 && kpStat.correct === 0,
+       "T3 导出统计不把无答案题计入 attempts/correct（不算答错）");
+assert(kpStat.unscored === 1, "T3 导出统计把无答案题单独记为 unscored=1");
+assert(kpStat.status !== "weak", "T3 无答案题不会把知识点状态拖成 weak");
+w7.close();
 
 console.log(failures === 0 ? "\n全部页面回归测试通过" : "\n失败 " + failures + " 项");
 process.exit(failures === 0 ? 0 : 1);

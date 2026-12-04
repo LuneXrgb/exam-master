@@ -225,7 +225,7 @@ function renderQs(){
       if(inMock){
         html += '<input class="fillin" id="fill-'+esc(q.id)+'" value="'+esc(mAns==null?"":mAns)+'" placeholder="输入你的答案"> <button type="button" class="save-fill" data-qid="'+esc(q.id)+'">保存答案</button>';
       } else {
-        html += '<input class="fillin" id="fill-'+esc(q.id)+'" placeholder="输入你的答案"> <button type="button" class="check-fill" data-qid="'+esc(q.id)+'">判分</button>';
+        html += '<input class="fillin" id="fill-'+esc(q.id)+'" value="'+esc(pendingFill[q.id]||"")+'" placeholder="输入你的答案"> <button type="button" class="check-fill" data-qid="'+esc(q.id)+'">判分</button>';
       }
     } else {
       if(inMock){
@@ -253,6 +253,7 @@ function renderQs(){
   bindQs();
 }
 var multiSel = {};
+var pendingFill = {}; // 练习区填空未判分的输入暂存：整页重渲染时据此恢复，避免打字被冲掉
 function recordAnswer(q, userAns){
   var rec = state.answers[q.id];
   if(rec && rec.first != null) return rec.correct; // 只记首次
@@ -312,6 +313,13 @@ function bindQs(){
     btn.addEventListener("click", function(){
       var q = byId(btn.dataset.qid); if(!q) return;
       recordMockAnswer(q, $("fill-"+q.id).value); // 模考只保存，不判分
+    });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("input.fillin"), function(inp){
+    inp.addEventListener("input", function(){
+      var q = byId(inp.id.replace(/^fill-/, "")); if(!q) return;
+      if(currentAttempt()) recordMockAnswer(q, inp.value); // 模考：输入即自动保存，不必点「保存答案」，切题不丢
+      else pendingFill[q.id] = inp.value; // 练习：暂存未判分输入，整页重渲染后恢复
     });
   });
   Array.prototype.forEach.call(document.querySelectorAll(".subj-input"), function(ta){
@@ -404,6 +412,11 @@ function submitMock(){
   var att = currentAttempt();
   stopTimerUI();
   if(!att) return;
+  // 交卷/超时提交前先收割输入框最新值（兜底：个别路径下 input 事件未触发时也不丢答案）
+  att.questionIds.forEach(function(id){
+    var el = $("fill-"+id) || $("subj-"+id);
+    if(el) att.answers[id] = el.value;
+  });
   var scored = 0, correct = 0, lines = [];
   att.questionIds.forEach(function(id){
     var q = byId(id); if(!q) return;
@@ -444,8 +457,12 @@ function buildExportData(){
   KPS.forEach(function(k){
     var qs = QS.filter(function(q){ return q.kp_id===k.id; });
     var recs = qs.map(function(q){ return state.answers[q.id]; }).filter(function(r){ return r && r.first != null; });
-    var att = recs.length, cor = recs.filter(function(r){return r.correct;}).length;
-    out.knowledge_points[k.id] = {status: att===0? "unseen" : (cor/att>=0.8? "mastered" : (cor/att<0.5? "weak":"learning")), attempts:att, correct:cor, last_result: att? (recs[recs.length-1].correct? "right":"wrong") : null};
+    // 与网页判分同一口径：无参考答案的题（correct===null）不计入 attempts/correct 分母，单独记 unscored，绝不算答错
+    var scoredRecs = recs.filter(function(r){ return r.correct !== null && r.correct !== undefined; });
+    var att = scoredRecs.length, cor = scoredRecs.filter(function(r){return r.correct;}).length;
+    var unscored = recs.length - scoredRecs.length;
+    var last = scoredRecs.length? scoredRecs[scoredRecs.length-1] : null;
+    out.knowledge_points[k.id] = {status: att===0? (unscored>0? "learning" : "unseen") : (cor/att>=0.8? "mastered" : (cor/att<0.5? "weak":"learning")), attempts:att, correct:cor, unscored:unscored, last_result: last? (last.correct? "right":"wrong") : null};
   });
   return out;
 }
@@ -488,11 +505,18 @@ function validateImportData(data){
     for(var j=0;j<data.mockAttempts.length;j++){
       var a = data.mockAttempts[j];
       if(!isObj(a)) return "mockAttempts[" + j + "] 不是对象";
-      if(a.questionIds != null && !Array.isArray(a.questionIds)) return "mockAttempts[" + j + "].questionIds 必须是数组";
-      if(Array.isArray(a.questionIds)){
-        for(var t=0;t<a.questionIds.length;t++) if(!qids[a.questionIds[t]]) return "mockAttempts[" + j + "] 引用的题目不在当前题库中：" + a.questionIds[t];
-      }
-      if(a.answers != null && !isObj(a.answers)) return "mockAttempts[" + j + "].answers 必须是对象";
+      if(typeof a.id !== "string" || !a.id) return "mockAttempts[" + j + "] 缺少 id（非空字符串）";
+      if(typeof a.startedAt !== "string" || !a.startedAt) return "mockAttempts[" + j + "].startedAt 必须是字符串";
+      if(typeof a.endsAt !== "number" || !isFinite(a.endsAt)) return "mockAttempts[" + j + "].endsAt 必须是数字时间戳";
+      if(!Array.isArray(a.questionIds) || a.questionIds.length === 0) return "mockAttempts[" + j + "].questionIds 必须是非空数组";
+      for(var t=0;t<a.questionIds.length;t++) if(!qids[a.questionIds[t]]) return "mockAttempts[" + j + "] 引用的题目不在当前题库中：" + a.questionIds[t];
+      if(!isObj(a.answers)) return "mockAttempts[" + j + "].answers 必须是对象";
+      for(var ak in a.answers) if(!qids[ak]) return "mockAttempts[" + j + "].answers 引用了当前题库不存在的题目：" + ak;
+      if(typeof a.submitted !== "boolean") return "mockAttempts[" + j + "].submitted 必须是布尔值";
+      if(a.submittedAt != null && typeof a.submittedAt !== "string") return "mockAttempts[" + j + "].submittedAt 必须是字符串或 null";
+      if(a.score != null && (!isObj(a.score) || typeof a.score.scored !== "number" || typeof a.score.correct !== "number"))
+        return "mockAttempts[" + j + "].score 结构错误（应为 null 或含 scored/correct 数字的对象）";
+      if(a.submitted && !isObj(a.score)) return "mockAttempts[" + j + "] 已交卷但缺少 score";
     }
   }
   return null;
@@ -505,6 +529,9 @@ function importData(data){
   if(data.mockHistory) state.mockHistory = data.mockHistory;
   if(data.mockAttempts) state.mockAttempts = data.mockAttempts;
   normalizeState(); save(); renderAll(true);
+  stopTimerUI();
+  var attNow = currentAttempt();
+  if(attNow) startTimerUI(attNow); // 导入了进行中的模考：立即按剩余时间恢复倒计时与交卷按钮
   return {ok:true};
 }
 $("importFile").addEventListener("change", function(){

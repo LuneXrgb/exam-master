@@ -4,6 +4,7 @@
 - 环境：Python 3.12.3、Node v24.22.1 + jsdom（临时安装于 /tmp/em-node-test，不随仓库分发）、LibreOffice（验收讲义渲染）
 - 结论：**Python 测试 18/18 通过（原 12 项全部保留并通过 + 新增 6 项）；网页回归测试 26 项断言全部通过；
   Codex 官方校验器实测通过（见 VALIDATION.md）；验收讲义/题库达标（见交付目录 acceptance/ACCEPTANCE.md）。**
+- 第二轮修订（PR #1 审查反馈 3 项）已追加：网页回归断言增至 **46 项，全部通过**，见文末第五节。
 
 ## 一、Python 测试（python3 -m unittest discover -s tests）
 
@@ -84,3 +85,34 @@ python3 scripts/validate_progress.py examples/demo-course/study-state.json \
 - 讲义在 Microsoft Word 本体中的打开效果未验证（以 python-docx 回读 + LibreOffice 渲染替代）。
 - 复习页在真实浏览器（非 jsdom）中的点击交互未验证；jsdom 回归已覆盖页面逻辑层。
 - 其他学科的完整示例仍只有数据结构一科（与上一版相同，未变化）。
+
+## 五、第二轮修订回归（PR #1 审查反馈，2026-12-04）
+
+针对 PR #1 独立审查复现的 3 个问题修复，改动文件仅 `assets/review-template.html`
+与本测试文件。新增回归断言 20 项（T1×6、T2a×4、T2b×6、T3×4），先在未修复模板上
+运行复现（15 项失败），修复后 **46 项断言全部通过**；Python 测试仍 18/18 通过；
+示例题库/进度校验复跑仍 ERROR 0、结论通过。
+
+- **T1 模考填空丢答案（含练习区核查）**：模考填空改为 input 事件即自动保存到
+  本场作答；交卷/超时前再收割输入框最新值兜底。测试真实执行：输入「二叉链表」
+  → 不点保存、点击下一题选项触发整页重渲染 → 切回断言输入框与 attempt.answers
+  中答案仍在 → 交卷断言计分 2 题、填空判对、成绩单显示「Q-004：✅ 对」。
+  练习区核查结论：**同样受影响**——练习填空未点「判分」时，点击其他题选项会
+  触发整页重渲染，未判分输入同样被冲掉；已用 pendingFill 暂存 + 渲染恢复同口径
+  修复，测试断言覆盖。
+- **T2a 残缺 mockAttempts 导入**：导入校验补全每场模考的结构校验（id、startedAt、
+  endsAt、questionIds 非空且题目存在、answers 为对象且引用合法、submitted 布尔、
+  submittedAt/score 结构、已交卷须有 score），全部通过才一次性写入。测试：只含
+  id 的记录、缺 answers 的记录均被整体拒绝并指明 mockAttempts，两次拒绝后
+  localStorage 与导入前逐字一致、页面正常渲染（修复前是先写存储、渲染时才抛错）。
+- **T2b 导入进行中模考恢复界面**：导入成功后若存在未交卷模考，立即停旧计时并
+  按 endsAt 剩余时间重启倒计时、显示交卷按钮。测试：窗口 A 开考答 1 题→导出→
+  空白窗口 B 导入→断言倒计时显示「剩余」、交卷按钮可见、作答恢复→继续答题并
+  正常交卷（本场 2 题全对）。
+- **T3 无答案题导出统计口径**：`buildExportData()` 与网页判分（renderStats）统一
+  口径——correct===null 的作答不计入 attempts/correct，单独记 `unscored`，
+  last_result 只取可计分作答，知识点 status 不再被无答案题拖成 weak。测试：只答
+  一道无答案原题后导出，断言该知识点 attempts=0、correct=0、unscored=1、status 非 weak。
+  `scripts/validate_progress.py` 核查结论：它只消费进度文件中已存的 attempts/correct
+  做汇总、不从逐题作答另行重算，无独立口径需改；导出端修正后其汇总自动一致，
+  本轮未改该脚本。示例 study-state.json 不含无答案题作答，不受影响。
